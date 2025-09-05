@@ -1,0 +1,93 @@
+version: '3.8'
+
+services:
+  # 数据库服务
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: travel_agent
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d travel_agent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - travel-agent-network
+
+  # Redis缓存服务
+  redis:
+    image: redis:6-alpine
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - travel-agent-network
+
+  # 后端API服务
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/travel_agent
+      - REDIS_URL=redis://redis:6379
+      - SECRET_KEY=${SECRET_KEY}
+      - GOOGLE_ADK_API_KEY=${GOOGLE_ADK_API_KEY}
+      - GOOGLE_ADK_PROJECT_ID=${GOOGLE_ADK_PROJECT_ID}
+      - A2A_BROKER_URL=${A2A_BROKER_URL}
+      - A2A_AGENT_ID=${A2A_AGENT_ID}
+      - A2A_SECRET_KEY=${A2A_SECRET_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - travel-agent-network
+    restart: unless-stopped
+
+  # 前端应用服务
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      - VITE_API_BASE_URL=${VITE_API_BASE_URL}
+      - VITE_GOOGLE_MAPS_API_KEY=${VITE_GOOGLE_MAPS_API_KEY}
+    depends_on:
+      - backend
+    networks:
+      - travel-agent-network
+    restart: unless-stopped
+
+  # Nginx反向代理
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - travel-agent-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  travel-agent-network:
+    driver: bridge
